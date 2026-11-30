@@ -1,0 +1,22 @@
+# 冷蔵庫の地図の AI サーバー（Cloudflare Workers）。
+# APIキーはここに書かない。`wrangler secret put ANTHROPIC_API_KEY` か、GitHub Actions の Secrets から入れる。
+name = "fridge-map-ai"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# 回数を数えるところ（Durable Object。SQLite 版は無料プランでも使える）
+[[durable_objects.bindings]]
+name = "QUOTA"
+class_name = "Quota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Quota"]
+
+# 無料の回数など（ここを書き換えて送り直すと変わる）
+[vars]
+AI_MODEL = "claude-haiku-5-5"
+FREE_CATEGORY_MONTHLY = "100"
+FREE_RECEIPT_MONTHLY = "10"
+IP_DAILY = "300"
+GLOBAL_MONTHLY = "20000"

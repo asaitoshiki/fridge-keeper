@@ -31,7 +31,7 @@ AI ごとの指示ファイル（`CLAUDE.md` など）は、このファイル�
 ## 機密情報
 
 - **APIキー・認証情報・個人情報を GitHub に保存しない**（コード・設定・試験・コミットメッセージ・Issue のどこにも）。
-- AI 機能の APIキーは、使う人がアプリの設定に入れ、その端末の中だけに置く。アプリに埋め込んで配らない（APK から抜き出せる）。
+- AI 機能の APIキーは、AI サーバー（Cloudflare）の秘密の設定と GitHub の Secrets にだけ置く。アプリに埋め込まない（APK から抜き出せる）。手元用の `server/.dev.vars` はコミットしない（`.gitignore` 済み）。
 - 例外として、Android の署名に使う**開発用の鍵** `android-web/app/debug.keystore` はリポジトリに置いてある（Android の決まった開発用の鍵で、パスワードも公開されている）。
   更新で上書きインストールできるように固定している。公開用の鍵を作るときは、リポジトリに置かず GitHub の Secrets を使う（DECISIONS.md・TODO.md）。
 - コミットする前に `git diff --cached` を見て、鍵やメールアドレスなどが入っていないことを確かめる。
@@ -54,8 +54,17 @@ node run-all.mjs                 # すべて回す。どれか通らなければ
 |---|---|
 | `core.test.mjs` | 主な流れ（見本の断り・登録・全部入れる・食べた・取り消し・各タブ） |
 | `inbox.test.mjs` | 届いたお知らせ・答える・タブの数字・開発者からのお知らせ・危ない中身の無害化 |
-| `ai.test.mjs` | AI 入力補助（無効時に通信しない・送る中身・上限・鍵の誤り・控えに鍵が入らない） |
+| `ai.test.mjs` | AI 入力補助（無効時に通信しない・送る中身・残りの回数・使い切ったとき・つながらないとき・前の版の鍵を消す） |
 | `monkey.test.mjs` | ボタンを無作為に押し続けて、エラーや固まりが出ないか |
+
+AI サーバー（`server/`）の試験は Node.js だけで回る（Cloudflare にも Claude にも送らない）。
+
+```sh
+cd server
+npm install
+npm test        # 受け口（回数・断り方）と Claude への頼み方
+npm run check   # Cloudflare 向けにまとめられるか（送りはしない）
+```
 
 Android 側（`android-web/`）は手元でビルドできない環境が多い。GitHub Actions の「Android (web)」を手動で回すとビルドの成否が分かる。
 実機での動き（通知・レシート・バーコードなど）は、APK を入れて人が確かめるしかない。確かめていないものは PROGRESS.md に「実機未確認」と書く。
@@ -70,8 +79,8 @@ Android 側（`android-web/`）は手元でビルドできない環境が多い�
 
 ### 絶対の制約
 
-- **ローカル完結が原則**。サーバーを持たず、ユーザーデータを端末外へ送らない。例外は「日持ちの目安」の天気予報、「開発者からのお知らせ」の読み込み、「AI での入力補助」（任意・既定は無効）の三つだけ（理由は DECISIONS.md）
-- **AI / LLM は既定で使わない**。使うのは、設定で有効にして自分の APIキーを入れた人だけ（下の「AI での入力補助」）
+- **ローカル完結が原則**。ユーザーデータ（在庫・記録）は端末の外へ送らない。外と通信するのは「日持ちの目安」の天気予報、「開発者からのお知らせ」の読み込み、「AI での入力補助」（任意・既定は無効。開発者の AI サーバー経由）の三つだけ（理由は DECISIONS.md）
+- **AI / LLM は既定で使わない**。使うのは、設定で有効にした人だけ（下の「AI での入力補助」）
 - ユーザーデータを端末外へ送信しない
 
 ### 安全に関する決まり（食品を扱うため最優先）
@@ -251,13 +260,24 @@ Android のアプリでは `FridgeAndroid.scanBarcode()` で Google のコード
 
 ### AI での入力補助
 
-既定は無効。設定で有効にし、Claude Console で作った自分の APIキーを入れた人だけが使う（`src/ai.js`）。
-Anthropic の Claude API をブラウザから fetch で直接呼ぶ（ビルドも依存も持たない作りなので SDK は使わない。`anthropic-dangerous-direct-browser-access` ヘッダーを付ける）。
-モデルは既定で Claude Haiku 5.5（`claude-haiku-5-5`、いちばん安い）。Sonnet 5.5 も選べる。effort は low、答えは JSON の形（`output_config.format`）で受け取る。
+既定は無効。設定で有効にした人だけが使う（`src/ai.js`）。アプリは開発者の **AI サーバー**（`server/`、Cloudflare Workers）に頼み、サーバーが Claude を呼ぶ。
+APIキーはサーバーの秘密の設定（`ANTHROPIC_API_KEY`）にだけ置く。**アプリにもリポジトリにも入れない**（APK から誰でも抜き出せるため）。前の版の「自分の APIキーを入れる」形は外した。
+アプリが送るのは用途（`category` / `receipt`）・材料（食品名、レシートの文字）・端末の番号（でたらめな UUID。無料の回数を数えるためだけ）の三つだけ。在庫の一覧や記録は送らない。
+**聞く文章はサーバーが組み立てる**（`server/src/claude.js`）。アプリから自由な質問を流せる入口にしないため。
 使うのは二つだけ：見本帳にも手がかりの語にも無い食品名の分類（`guessCategory`）と、レシートの読み取り（`readReceipt`、失敗したら `src/receipt.js` の読み方に戻る）。
-**期限の日数は AI に決めさせない**（食品の安全に関わるため）。送るのは食品名とレシートの文字だけで、在庫の一覧や記録は送らない。
-使った分はこの端末で円の概算に直して数え、ひと月の上限（既定1000円）を超えたらその月は呼ばない。APIキーは控えの書き出しに含めない。
-APIキーをアプリに埋め込んで配ってはいけない（APK から誰でも抜き出せる）。使う人がそれぞれ自分の鍵を入れる。
+**期限の日数は AI に決めさせない**（食品の安全に関わるため）。
+サーバーの住所はアプリの `src/ai.js` の `DEFAULT_SERVER_URL`。空のあいだは AI を使えず、設定に「まだ用意されていません」と出る。
+
+### AI サーバー（`server/`）
+
+Cloudflare Workers で動く。受け口は `server/src/handler.js`（Cloudflare に依存しない。Node.js だけで試験できる）、Claude への聞き方は `server/src/claude.js`（公式の Anthropic SDK を使う）、
+入口と回数を数えるところ（Durable Object `Quota`）は `server/src/index.js`。モデルは既定で Claude Haiku 5.5（`claude-haiku-5-5`）、effort は low、答えは JSON の形（`output_config.format`）。
+回数（`server/wrangler.toml` の `[vars]` で変える）：端末ごとにひと月 分類100回・レシート10回、同じ IP から一日300回、サーバー全体でひと月20000回。日付は日本時間で数える。
+Claude が答えられなかった分は数えない。サーバーは回数のほかに何も保存しない（前の月より古い数は一日に一度消す）。サブスクができたら、課金した人は端末ごとの回数を外す（未着手、TODO.md）。
+分類の一覧（`CATEGORY_LABELS`）はアプリの `src/domain.js` とサーバーの `server/src/claude.js` の両方にある。分類を足したら両方を直す。
+
+送り込み（デプロイ）は GitHub Actions の「AI server」を手で回す。先に GitHub の Secrets に `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID`・`ANTHROPIC_API_KEY` を入れておく（`.github/workflows/ai-server.yml` に手順）。
+手元で動かすときは `server/.dev.vars`（コミットしない）に `ANTHROPIC_API_KEY=...` を書いて `npx wrangler dev`。`ANTHROPIC_BASE_URL` を書くと Claude の代わりの住所を指せる（通しの確かめ用。本番では設定しない）。
 
 ### Android のビルドを回すとき
 

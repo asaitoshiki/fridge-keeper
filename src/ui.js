@@ -1319,33 +1319,21 @@
         <section class="settings-block">
           <h3>AI での入力補助</h3>
           <p class="warn">
-            AI を有効にすると、入力した食品名とレシートから読めた文字が Anthropic（Claude）へ送られます。
-            在庫の一覧や記録は送りません。既定は無効で、有効にしない限り通信は起きません。
+            AI を有効にすると、入力した食品名とレシートから読めた文字が、開発者の AI サーバーを通して Anthropic（Claude）へ送られます。
+            在庫の一覧や記録は送りません。サーバーは回数を数えるだけで、送った中身は残しません。既定は無効で、有効にしない限り通信は起きません。
           </p>
           <p class="hint">
             使うのは、見本帳に無い食品名の分類と、レシートの読み取りだけです。期限の目安は AI に決めさせません。
-            料金はご自分の Anthropic のアカウント（Claude Console）にかかります。
           </p>
           <label class="check-row">
             <input type="checkbox" id="ai-enabled" ${ai.enabled ? 'checked' : ''}>
             <span>AI を有効にする</span>
           </label>
-          <div class="field">
-            <label for="ai-key">APIキー <span class="optional">Claude Console で作ったもの</span></label>
-            <input id="ai-key" type="password" value="${esc(ai.apiKey)}" placeholder="sk-ant-..." autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="ai-model">モデル</label>
-            <select id="ai-model">
-              ${Object.entries(AiAssist.MODELS).map(([id, m]) => `<option value="${id}" ${ai.model === id ? 'selected' : ''}>${m.label}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="ai-limit">ひと月の上限 <span class="optional">円・この端末で数えた概算</span></label>
-            <input id="ai-limit" type="number" inputmode="numeric" min="0" step="100" value="${ai.monthlyLimitYen}">
-          </div>
-          <p class="hint">今月の利用: 約${AiAssist.loadUsage().yen < 10 ? AiAssist.loadUsage().yen.toFixed(2) : Math.round(AiAssist.loadUsage().yen)}円（${AiAssist.loadUsage().calls}回）。上限に達すると、その月は AI を呼びません。
-            念のため、Claude Console の側でも使える金額の上限を決めておいてください。</p>
+          ${AiAssist.isConfigured() ? `
+          <p class="hint">今月の無料の回数：${[['receipt', 'レシートの読み取り'], ['category', '食品名の分類']].map(([task, label]) => {
+            const q = AiAssist.quotaFor(task);
+            return q ? `${label} あと${q.remaining}回（${q.limit}回まで）` : `${label} まだ使っていません`;
+          }).join('、')}</p>` : '<p class="hint">AI サーバーはまだ用意されていません（開発中）。有効にしても、用意できるまでは使えません。</p>'}
           <div class="settings-actions">
             <button class="btn btn-primary" type="button" id="save-settings">AI の設定を保存する</button>
             <button class="btn btn-ghost" type="button" id="ai-test">つながるか試す</button>
@@ -1621,19 +1609,14 @@
     const saveSettings = root.querySelector('#save-settings');
     if (saveSettings) {
       saveSettings.addEventListener('click', () => {
-        AiAssist.saveSettings({
-          enabled: root.querySelector('#ai-enabled').checked,
-          apiKey: root.querySelector('#ai-key').value.trim(),
-          model: root.querySelector('#ai-model').value,
-          monthlyLimitYen: Math.max(0, Number(root.querySelector('#ai-limit').value) || 0),
-        });
+        AiAssist.saveSettings({ enabled: root.querySelector('#ai-enabled').checked });
         saveState(state);
         render();
         toast('設定を保存しました');
       });
     }
 
-    /* 保存した設定で一回だけ聞いてみる。料金は1円にも届かない */
+    /* 保存した設定で一回だけ聞いてみる（無料の「食品名の分類」の回数を1回使う） */
     const aiTest = root.querySelector('#ai-test');
     if (aiTest) {
       aiTest.addEventListener('click', () => {
