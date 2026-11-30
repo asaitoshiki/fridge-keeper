@@ -3,12 +3,12 @@
 食品ロスを減らすアプリ。賞味期限・消費期限を管理し、**腐らせる前に気づかせる**ことを目的とする。
 「在庫を管理する」アプリではなく「食材を腐らせない・捨てない」アプリ。入力の手間を増やさないことを何より大事にしている。
 
-データは端末の中（ブラウザの localStorage）だけに保存し、サーバーは持たない。
+データは端末の中（ブラウザの localStorage）だけに保存し、利用者のデータを預かるサーバーは持たない（AI サーバーは回数を数えるだけ）。
 外と通信するのは次の三つだけで、どれも食材や記録は送らない（理由は [`DECISIONS.md`](DECISIONS.md)）。
 
 - 天気予報の気温（Open-Meteo）… 同意した人だけ。約10kmに丸めた位置だけを送る
 - 開発者からのお知らせ（GitHub の `announcements.json` を読むだけ）… 設定で止められる
-- AI での入力補助（Anthropic の Claude API）… 既定は無効。自分の APIキーを入れた人だけ
+- AI での入力補助（開発者の AI サーバー経由で Anthropic の Claude）… 既定は無効。食品名とレシートの文字だけを送る
 
 ## 管理ファイル（複数の AI で開発するための共通の置き場所）
 
@@ -32,7 +32,7 @@
 | Android の端末機能 | 通知（AlarmManager）、Google のコードスキャナー（バーコード）、Google の書類スキャナー＋ML Kit 日本語文字認識（レシート） |
 | ビルド・配布 | GitHub Actions の「Android (web)」を手動で回すと、リリース `apk-latest` に APK が置かれる |
 | 試験 | Playwright（`tests/` の中だけで使う） |
-| AI（任意） | Anthropic Claude API（既定は Claude Haiku 5.5）。ブラウザから fetch で直接呼ぶ |
+| AI（任意） | 開発者の AI サーバー（`server/`、Cloudflare Workers ＋ Durable Objects、公式の Anthropic SDK）が Claude Haiku 5.5 を呼ぶ。アプリはサーバーに fetch で頼むだけ |
 
 `android/` には以前の Kotlin（Jetpack Compose）での作り直しがあるが、いまは更新を止めている（別のアプリとして入る）。
 
@@ -79,6 +79,16 @@ cd android-web
 ./gradlew assembleDebug    # app/build/outputs/apk/debug/ に APK ができる
 ```
 
+### AI サーバーを送り込む（Cloudflare Workers）
+
+1. Cloudflare（無料プランでよい）で API トークンを作る（ひな形「Edit Cloudflare Workers」）。アカウント ID も控える
+2. Claude Console で APIキーを作る
+3. GitHub の Settings → Secrets and variables → Actions に `CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ACCOUNT_ID`・`ANTHROPIC_API_KEY` を入れる
+4. Actions の「AI server」を開いて「Run workflow」を押す。終わると `https://fridge-map-ai.〈あなたのサブドメイン〉.workers.dev` で動く
+5. その URL を `src/ai.js` の `DEFAULT_SERVER_URL` に書き、APK を作り直す
+
+試験は `cd server && npm install && npm test`。無料の回数は `server/wrangler.toml` の `[vars]` で変える。
+
 ### 開発者からのお知らせを送る
 
 `announcements.json` に書いて main に入れる（Pull Request をマージする）と、使っている人に届く。書き方は [`AGENTS.md`](AGENTS.md) の「開発者からのお知らせ」。
@@ -99,16 +109,17 @@ src/
   receipt.js          レシートの文字から食材の候補を拾う（DOM に触れない）
   shelflife.js        食品ごとの日持ちの表
   scan.js             バーコードと期限の印字の読み取り
-  ai.js               AI での入力補助（Claude API）
+  ai.js               AI での入力補助（AI サーバーに頼む）
   store.js            保存・読み込み・古いデータの読み替え・冷蔵庫の形
   fridge.js           冷蔵庫の図、ドラッグで入れる、形の編集
   ui.js               画面全体（一覧・シート・お知らせ・設定など）
   vendor/             同梱のライブラリ（ZXing）
 android-web/          Web 版を包んだ Android アプリ（いま配っているもの）
 android/              以前の Kotlin 版（更新を止めている）
+server/               AI サーバー（Cloudflare Workers。APIキーを預かり、回数を数えて Claude に聞く）
 tests/                試験（Playwright）
 docs/                 仕様書
-.github/workflows/    APK を作る GitHub Actions（どちらも手動で回す）
+.github/workflows/    APK を作る・AI サーバーを送る GitHub Actions（どれも手動で回す）
 ```
 
 ## 操作のめやす

@@ -1,2 +1,7 @@
 .DS_Store
 node_modules/
+
+# AI サーバーの手元用の秘密（APIキーなど）。コミットしない
+server/.dev.vars
+server/dist/
+server/.wrangler/
